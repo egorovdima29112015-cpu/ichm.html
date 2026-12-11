@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>GILLA VR — Web3D & Hand-Tracking Prototype</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+        body { overflow: hidden; background: #050508; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #fff; }
+        #ui {
+            position: absolute; top: 15px; left: 15px; z-index: 10;
+            background: rgba(10, 12, 18, 0.8); border: 1px solid #2a3245;
+            padding: 15px; border-radius: 12px; backdrop-filter: blur(6px);
+            max-width: 340px; pointer-events: auto;
+        }
+        h1 { font-size: 20px; color: #ff3b3b; letter-spacing: 2px; margin-bottom: 6px; text-transform: uppercase; }
+        .stat { font-size: 14px; margin: 4px 0; color: #cbd5e1; }
+        .stat span { color: #ffd700; font-weight: bold; }
+        .controls-hint { font-size: 12px; color: #94a3b8; margin-top: 10px; line-height: 1.4; border-top: 1px solid #1e293b; padding-top: 8px; }
+        .color-picker { display: flex; gap: 6px; margin-top: 10px; align-items: center; font-size: 12px; }
+        .swatch { width: 20px; height: 20px; border-radius: 50%; cursor: pointer; border: 2px solid #fff; transition: transform 0.1s; }
+        .swatch:hover { transform: scale(1.2); }
+        #overlay {
+            position: absolute; inset: 0; background: rgba(0, 0, 0, 0.85);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 20; text-align: center; padding: 20px;
+        }
+        #overlay h2 { font-size: 42px; color: #ff2a2a; margin-bottom: 10px; text-shadow: 0 0 20px #ff0000; }
+        #overlay p { font-size: 16px; color: #cbd5e1; max-width: 480px; margin-bottom: 24px; line-height: 1.5; }
+        button.btn {
+            background: #ff2a2a; color: #fff; border: none; padding: 14px 32px;
+            font-size: 18px; font-weight: bold; border-radius: 8px; cursor: pointer;
+            box-shadow: 0 0 20px rgba(255, 42, 42, 0.5); transition: 0.2s;
+        }
+        button.btn:hover { background: #ff4d4d; transform: scale(1.05); }
+        #sonar-bar {
+            width: 100%; height: 6px; background: #1e293b; border-radius: 3px; margin-top: 6px; overflow: hidden;
+        }
+        #sonar-fill { width: 100%; height: 100%; background: #38bdf8; transition: width 0.1s; }
+        #flash-damage {
+            position: absolute; inset: 0; background: radial-gradient(circle, transparent 40%, rgba(255,0,0,0.7) 100%);
+            pointer-events: none; opacity: 0; transition: opacity 0.2s; z-index: 5;
+        }
+        /* Мобильные кнопки управления */
+        #mobile-controls {
+            display: none; position: absolute; bottom: 70px; left: 15px; right: 15px;
+            justify-content: space-between; z-index: 15; pointer-events: none;
+        }
+        .m-btn {
+            pointer-events: auto; width: 65px; height: 65px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.15); border: 2px solid rgba(255,255,255,0.4);
+            color: #fff; font-weight: bold; font-size: 13px; display: flex; align-items: center; justify-content: center;
+        }
+        @media (pointer: coarse) { #mobile-controls { display: flex; } }
+    </style>
+    <!-- Подключаем Three.js и WebXR через CDN -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com",
+                "three/addons/": "https://unpkg.com"
+            }
+        }
+    </script>
+</head>
+<body>
+
+<div id="flash-damage"></div>
+
+<div id="ui">
+    <h1>GILLA: THE BASE</h1>
+    <div class="stat">Золото в руках: <span id="gold-held">0</span> / 1</div>
+    <div class="stat">Сдано в Recycler: <span id="gold-banked">0</span> / 5</div>
+    <div class="stat">Статус: <span id="status-text" style="color:#4ade80;">Собери 5 слитков</span></div>
+    <div class="stat" style="font-size:12px; margin-top:8px;">Сонар [R] (видит сквозь стены):</div>
+    <div id="sonar-bar"><div id="sonar-fill"></div></div>
+    
+    <div class="color-picker">
+        <span>Цвет шерсти:</span>
+        <div class="swatch" style="background:#1e62ff;" onclick="setFurColor(0x1e62ff)"></div>
+        <div class="swatch" style="background:#22c55e;" onclick="setFurColor(0x22c55e)"></div>
+        <div class="swatch" style="background:#a855f7;" onclick="setFurColor(0xa855f7)"></div>
+        <div class="swatch" style="background:#f97316;" onclick="setFurColor(0xf97316)"></div>
+        <div class="swatch" style="background:#ec4899;" onclick="setFurColor(0xec4899)"></div>
+    </div>
+
+    <div class="controls-hint">
+        <b>ПК:</b> Кликни по экрану для обзора мышью.<br>
+        <b>ЛКМ / ПКМ (или Q / E):</b> Оттолкнуться рукой от пола (рывок + прыжок как в Gorilla Tag!).<br>
+        <b>WASD / Стрелки:</b> Подруливание | <b>R:</b> Сонар | <b>F:</b> Фонарик.<br>
+        <b>VR (Quest):</b> Жми <b>ENTER VR</b> внизу — греби руками или контроллерами!
+    </div>
+</div>
+
+<div id="mobile-controls">
+    <div style="display:flex; gap:10px;">
+        <div class="m-btn" id="btn-left-arm">ЛЕВ.<br>РУКА</div>
+        <div class="m-btn" id="btn-right-arm">ПРАВ.<br>РУКА</div>
+    </div>
+    <div style="display:flex; gap:10px;">
+        <div class="m-btn" id="btn-sonar">СОНАР</div>
+        <div class="m-btn" id="btn-fwd">ВПЕРЁД</div>
+    </div>
+</div>
+
+<div id="overlay">
+    <h2 id="overlay-title">GILLA VR</h2>
+    <p id="overlay-desc">
+        Ты — обезьянка на заброшенной базе. Монстр-мутант бродит по коридорам и реагирует на движение.<br>
+        Отталкивайся руками от пола (ЛКМ / ПКМ или руки в VR), находи золотые слитки и неси их в зелёный переработчик (Recycler)!
+    </p>
+    <button class="btn" id="start-btn">ИГРАТЬ</button>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+
+// --- ЗВУКОВОЙ ДВИЖОК (Web Audio API — без внешних файлов) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playTone(freq, type, duration, vol = 0.2, slideTo = null) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + duration);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+}
+function playSlapSound() { playTone(140, 'triangle', 0.12, 0.35, 45); }
+function playGoldSound() { playTone(880, 'sine', 0.15, 0.25, 1320); setTimeout(() => playTone(1320, 'sine', 0.25, 0.25), 100); }
+function playSonarSound() { playTone(520, 'sine', 0.9, 0.3, 180); }
+function playScreamSound() {
+    playTone(110, 'sawtooth', 0.8, 0.5, 40);
+    playTone(165, 'square', 0.8, 0.4, 55);
+}
+
+// --- СЦЕНА И РЕНДЕРЕР ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05060a);
+scene.fog = new THREE.FogExp2(0x05060a, 0.042);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+// Кнопка запуска VR с поддержкой Hand Tracking
+const vrBtn = VRButton.createButton(renderer, {
+    optionalFeatures: ['hand-tracking', 'local-floor', 'bounded-floor']
+});
+document.body.appendChild(vrBtn);
+
+// --- ГЕНЕРАТОР 3D-МОДЕЛЕЙ (СПРОЕКТИРОВАНО ПО GILLA VR) ---
+// 1. Модель обезьяны из GILLA (без ног, пушистый торс, светлое пузо, большая голова, уши, длинные руки)
+function createGillaMonkey(furHex = 0x1e62ff, hasHat = false) {
+    const monkey = new THREE.Group();
+    const furMat = new THREE.MeshStandardMaterial({ color: furHex, roughness: 0.85 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xd8c3b8, roughness: 0.7 });
+    const bellyMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.9 });
+
+    // Торс (слегка сужается книзу, без ног как в GILLA)
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.65, 16), furMat);
+    torso.position.y = 0.55;
+    torso.castShadow = true;
+    monkey.add(torso);
+
+    // Овальное светлое пятно на животе
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), bellyMat);
+    belly.scale.set(0.85, 1.2, 0.45);
+    belly.position.set(0, 0.55, 0.18);
+    monkey.add(belly);
+
+    // Голова
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 1.08, 0.03);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 20), furMat);
+    headGroup.add(head);
+
+    // Светлая маска мордочки
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 16), skinMat);
+    face.scale.set(0.95, 0.88, 0.65);
+    face.position.set(0, -0.02, 0.16);
+    headGroup.add(face);
+
+    // Выступающая челюсть и открытый рот (фирменная эмоция GILLA)
+    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.14, 14), skinMat);
+    muzzle.rotation.x = Math.PI / 2;
+    muzzle.position.set(0, -0.07, 0.24);
+    headGroup.add(muzzle);
+
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.04), new THREE.MeshBasicMaterial({ color: 0x1a0505 }));
+    mouth.position.set(0, -0.07, 0.30);
+    headGroup.add(mouth);
+
+    // Большие круглые глаза
+
